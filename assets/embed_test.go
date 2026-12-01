@@ -70,6 +70,12 @@ func TestJournalAccessOnlyForTheCollector(t *testing.T) {
 	if !strings.Contains(c, "receivers: [journald/sshd]\n      processors: [transform/sshd, resource_detection, batch]") {
 		t.Error("config.yaml: logs/ssh must read journald/sshd with transform/sshd as its FIRST processor")
 	}
+	if !strings.Contains(c, "receivers: [journald/self]\n      processors: [transform/self, resource_detection, batch]") {
+		t.Error("config.yaml: logs/self must read journald/self with transform/self as its FIRST processor (masking before the queue)")
+	}
+	if !strings.Contains(c, "otlp_http/openobserve_self:") || !strings.Contains(c, "stream-name: monitoring_self") {
+		t.Error("config.yaml: the self exporter must be named otlp_http/openobserve_self (journal.yaml drops lines naming it) and write stream monitoring_self")
+	}
 	for _, old := range []string{"file_log/netconn", "file_log/kmsg", "file_log/procs", "file_log/sshd"} {
 		if strings.Contains(c, old) {
 			t.Errorf("config.yaml still has %s (helper files are gone since v0.19.0)", old)

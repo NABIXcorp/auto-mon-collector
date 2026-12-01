@@ -102,6 +102,13 @@ signed release as the agent. Before v0.19.0: the official `otelcol-contrib` plus
 > write themselves is pinned. The inventory reports `settings_cp.values` and `settings_values` (the effective values);
 > the bootstrap request carries the installer `version`. See
 > [docs/design.md](docs/design.md#agent-settings-with-values-v0360).
+> v0.38.0: the monitoring programs' own warn / error lines go to a new log stream `monitoring_self` (journal receiver
+> `journald/self`, `config/journal.yaml`): the units `monitoring-collector` / `-prober` / `-agent` / `-update` / `-scan` /
+> `-diskscan` only; levels read from the text (they all log at journald priority 6); attributes `log_type: self`, `unit`,
+> `kind` (`read_error` | `db_error` | `scrape_error` | `export_drop` | `other`) and the severity. Secrets (URL passwords,
+> `password=` / `pwd=` / token, `Authorization`, `Bearer`) are masked before the exporter queue; exporter retry and
+> queue-full lines are dropped. A collector that cannot read a log file can now be alerted on. See
+> [docs/self-log-stream.md](docs/self-log-stream.md).
 > v0.37.1: a root job from the console (update, overlays, allowlist, services, settings) waits up to 5 minutes for the
 > installation lock instead of refusing at once when a short run (the periodic re-scan, the disk scan, an `apply`) holds it.
 > v0.37.0: sealed passwords from the console. Consent keys `oracle_password` and `redis_password`. Root makes an X25519
@@ -165,6 +172,9 @@ curl -fsSL https://github.com/NABIXcorp/auto-mon-collector/releases/latest/downl
 5. **Apply**: only after you say yes. Backup first, rollback on failure.
 
 Data goes over OTLP to any backend (OpenObserve first).
+
+Log streams from the base config: `tomcat`, `oracle` (+ `oracle_sessions`, `oracle_capacity`, `oracle_sql`), `netconn`,
+`processes`, `kernel`, `ssh`, and `monitoring_self` (the programs' own warn / error lines, v0.38.0).
 
 ## Update an installed host
 

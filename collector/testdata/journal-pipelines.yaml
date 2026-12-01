@@ -1,6 +1,6 @@
 # CI: validate collector/config/journal.yaml in the real binary (with testdata/smoke.yaml):
 #   monitoring-collector validate --config testdata/smoke.yaml --config config/journal.yaml --config testdata/journal-pipelines.yaml
-# transform/sshd must stay the FIRST processor of the sshd pipeline (masking before any queue).
+# transform/sshd / transform/self must stay the FIRST processor of their pipelines (masking before any queue).
 extensions:
   file_storage:
     directory: ${env:JOURNAL_STORAGE_DIR:-/tmp}
@@ -13,4 +13,8 @@ service:
     logs/sshd:
       receivers: [journald/sshd]
       processors: [transform/sshd]
+      exporters: [debug]
+    logs/self:
+      receivers: [journald/self]
+      processors: [transform/self]
       exporters: [debug]
