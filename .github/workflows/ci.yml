@@ -528,8 +528,6 @@ jobs:
           sudo systemctl stop monitoring-prober
           unitq() { curl -fsS http://127.0.0.1:18091/_test/units | python3 -c 'import json,sys; r=[u for s in json.load(sys.stdin) for u in s.get("units") or [] if u["name"]=="monitoring-prober" and u.get("stop")]; u=r[-1] if r else {}; s=u.get("stop") or {}; print(u.get("active","none"), s.get("via","none"), s.get("by") or "-", "monitoring-prober" in s.get("command",""))'; }
           for i in $(seq 1 120); do unitq | grep -q '^inactive sudo ' && break; sleep 1; done
-          # what this runner's sudo wrote (identifier, format) for the record
-          sudo journalctl --since -10min -o json --no-pager | grep -a 'systemctl stop monitoring-prober' | python3 -c 'import json,sys; [print("sudo log:", json.loads(l).get("SYSLOG_IDENTIFIER"), "|", "_".join(str(json.loads(l).get("MESSAGE")))) for l in sys.stdin]' || true
           unitq | grep -q '^inactive sudo .* True$' || { sudo journalctl -u monitoring-agent -u monitoring-whostop -n 40 --no-pager; die "prober stop not reported: $(unitq)"; }
           [ "$(systemctl show -p Result --value monitoring-whostop)" = success ] || die "who-stopped unit did not succeed"
           systemctl is-enabled -q monitoring-whostop 2>/dev/null && die "who-stopped unit enabled (must be start-on-demand only)"

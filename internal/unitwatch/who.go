@@ -41,8 +41,9 @@ const (
 var (
 	// "root : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/bin/systemctl stop monitoring-collector"; a line with a
 	// reason before TTY (wrong password, command not allowed) does not match: nothing ran
-	// (only KEY=value fields before COMMAND; TTY=unknown without a terminal)
-	sudoRE = regexp.MustCompile(`^\s*([^\s:]+) : ((?:[A-Z_]+=[^;]* ; )*)COMMAND=(.+)$`)
+	// (only KEY=value fields before COMMAND; without a terminal sudo writes no TTY field and two spaces after the
+	// colon: "runner :  PWD=... ; USER=root ; COMMAND=...", seen on Ubuntu)
+	sudoRE = regexp.MustCompile(`^\s*([^\s:]+) :\s+((?:[A-Z_]+=[^;]* ; )*)COMMAND=(.+)$`)
 	ttyRE  = regexp.MustCompile(`(?:^| )TTY=([^ ;]+) ;`)
 	// polkit: a user without sudo authenticated for systemctl
 	polkitRE    = regexp.MustCompile(`^Operator of unix-session:(\S+) successfully authenticated as unix-user:\S+ to gain .*authorization for action org\.freedesktop\.systemd1\.manage-units .*\[(.*)\] \(owned by unix-user:([^)\s]+)\)`)

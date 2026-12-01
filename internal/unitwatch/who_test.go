@@ -81,6 +81,7 @@ func TestWhoSudoWithoutTTY(t *testing.T) {
 	for _, msg := range []string{
 		"runner : TTY=unknown ; PWD=/home/runner ; USER=root ; COMMAND=/usr/bin/systemctl stop monitoring-prober",
 		"runner : PWD=/home/runner ; USER=root ; COMMAND=/usr/bin/systemctl stop monitoring-prober",
+		"runner :  PWD=/home/runner/work/x/x ; USER=root ; COMMAND=/usr/bin/systemctl stop monitoring-prober", // seen on Ubuntu
 		"runner : PWD=/home/runner ; USER=root ; ENV=A=b ; TSID=000001 ; COMMAND=/usr/bin/systemctl stop monitoring-prober",
 	} {
 		j, _ := fakeJournal(rec(stopAt-1, "sudo", msg, ""))
