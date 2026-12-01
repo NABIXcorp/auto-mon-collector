@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testKey = "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
@@ -31,6 +32,11 @@ func TestAgentAnswersValidation(t *testing.T) {
 		"port":         func(a *Agent) { a.Allow.Ports = []int{0} },
 		"interval":     func(a *Agent) { a.Allow.MinIntervalS = 5 },
 		"max probes":   func(a *Agent) { a.Allow.MaxProbes = 500 },
+		// v0.39.0
+		"autostart word":  func(a *Agent) { a.AutostartAfter = "soon" },
+		"autostart 30s":   func(a *Agent) { a.AutostartAfter = "30s" },
+		"autostart 2d":    func(a *Agent) { a.AutostartAfter = "48h" },
+		"autostart minus": func(a *Agent) { a.AutostartAfter = "-10m" },
 	}
 	for name, f := range bad {
 		a := good
@@ -39,6 +45,33 @@ func TestAgentAnswersValidation(t *testing.T) {
 		if err := (&a).validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// agent.autostart_after (v0.39.0): default 10m, 0 = off, 1m..24h.
+func TestAutostartAfter(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": 10 * time.Minute, "0": 0, "0s": 0, "15m": 15 * time.Minute, "1h30m": 90 * time.Minute} {
+		if d, err := ParseAutostartAfter(in); err != nil || d != want {
+			t.Errorf("%q: %v %v", in, d, err)
+		}
+		if d := (Agent{AutostartAfter: in}).AutostartAfterDur(); d != want {
+			t.Errorf("%q: AutostartAfterDur %v", in, d)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "answers.yaml")
+	ans := "agent:\n  url: https://agent.example.com/agent/\n  control_plane_key: \"" + testKey + "\"\n  autostart_after: 20m\n"
+	if err := os.WriteFile(p, []byte(ans), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, err := LoadAnswers(p)
+	if err != nil || a.Agent.AutostartAfterDur() != 20*time.Minute {
+		t.Fatalf("%v %+v", err, a.Agent)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(ans, "20m", "20 minutes", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAnswers(p); err == nil || !strings.Contains(err.Error(), "autostart_after") {
+		t.Fatalf("bad value accepted: %v", err)
 	}
 }
 

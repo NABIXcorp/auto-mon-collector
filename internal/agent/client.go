@@ -128,6 +128,9 @@ type Status struct {
 	Settings *SettingsStatus   `json:"settings,omitempty"`  // v0.35.0: about the agent settings
 	// v0.27.0: probes left out because the allowlist does not cover them (the others run)
 	Refused []generate.Refused `json:"refused,omitempty"`
+	// v0.39.0: the watched units (unit watch) and the running maintenance window (echo of the document's)
+	Units       []UnitStatus `json:"units,omitempty"`
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 }
 
 // AllowStatus (v0.26.0) reports an allowlist overlay like SiteStatus: "started" / "refused" / "failed" from the
@@ -229,6 +232,9 @@ type Inventory struct {
 	// key (whether secrets/collector.env has a non-empty line; root writes it, never the value)
 	SettingsSealKey   string            `json:"settings_seal_key,omitempty"`
 	SettingsPasswords map[string]string `json:"settings_passwords,omitempty"`
+	// AutostartAfter (v0.39.0): answers agent.autostart_after in seconds (default 600; 0 = the agent never starts a
+	// stopped unit by itself)
+	AutostartAfter int64 `json:"autostart_after"`
 }
 
 // InvSettingsCP: the installed settings set as the inventory sends it (settings_cp). Passwords (v0.37.0) = {key: id}

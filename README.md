@@ -102,6 +102,17 @@ signed release as the agent. Before v0.19.0: the official `otelcol-contrib` plus
 > write themselves is pinned. The inventory reports `settings_cp.values` and `settings_values` (the effective values);
 > the bootstrap request carries the installer `version`. See
 > [docs/design.md](docs/design.md#agent-settings-with-values-v0360).
+> v0.39.0: unit watch. The agent reads `monitoring-collector` / `monitoring-prober` every poll (`systemctl show`, no
+> root). After a stop it starts the new root oneshot `monitoring-whostop` once (`monitoring-agent who-stopped`: the
+> journal with fixed filters around the stop: sudo / polkit line, systemd-logind session, sshd "Accepted" line; writes
+> only the parsed fields to `agent/unitstop.json`; the agent itself stays out of the `systemd-journal` group). A unit
+> down longer than `answers.yaml agent.autostart_after` (Go duration 1m..24h, default `10m`, `0` = never) is started
+> again (polkit: verb start for these two units only), except during a maintenance window from the console, while
+> the installer holds its lock, when the unit is disabled / masked, more than once per 10 min, or after 3 failed
+> starts in a row. The status carries `units` (state, since, who stopped it, the last automatic start) and the
+> `maintenance` echo; the inventory `autostart_after`. The signed document may carry `maintenance {until, reason,
+> by}` (until <= 7 days ahead). **The control plane must send `maintenance` only to agents >= v0.39.0**: older agents
+> reject a document with an unknown field. See [docs/unit-watch.md](docs/unit-watch.md).
 > v0.38.1: `monitoring_self` drops known harmless noise seen on the first hosts (oracledb RDS / OCI hosting probe, an
 > older systemd's "Unknown lvalue", the prober's disk usage of container overlay mounts, the `update` plan diff and its
 > "DONE: 0 failure(s)" line). See [docs/self-log-stream.md](docs/self-log-stream.md#dropped-on-purpose).

@@ -63,6 +63,9 @@ Usage:
   monitoring-agent scan [--prefix DIR]
         the service scan again; rewrites only inventory.json when the services changed (run by the unit
         monitoring-scan; answers: agent.rescan.allow; with agent.docker.allow it also lists the Docker containers)
+  monitoring-agent who-stopped [--prefix DIR]
+        root, read-only but for agent/unitstop.json: who stopped monitoring-collector / monitoring-prober, from
+        the journal (run by the unit monitoring-whostop, started by the agent after a stop)
   monitoring-agent uninstall [--yes] [--purge-data] [--purge-secrets] [--purge]
         check mode unless --yes
   monitoring-agent version
@@ -161,6 +164,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return diskScanCmd(args, stdout, stderr)
 	case "scan":
 		return scanCmd(args, stdout, stderr)
+	case "who-stopped":
+		return whoStopCmd(args, stdout, stderr)
 	case "generate":
 		return generateCmd(args, stdout, stderr)
 	case "sql":
@@ -579,6 +584,12 @@ func agentInputs(w io.Writer, h *generate.Host, a generate.Answers, in inputs) (
 	}
 	if a.Agent.Rescan.Allow {
 		fmt.Fprintf(w, "  ok    agent: service re-scan on (unit %s, every 15 min, writes only %s)\n", assets.ScanUnit, generate.InventoryFile)
+	}
+	// v0.39.0: unit watch (always with the agent)
+	if d := a.Agent.AutostartAfterDur(); d > 0 {
+		fmt.Fprintf(w, "  ok    agent: unit watch on (who stopped a unit: unit %s; a stopped collector / prober is started again after %s)\n", assets.WhoStopUnit, d)
+	} else {
+		fmt.Fprintf(w, "  ok    agent: unit watch on (unit %s), automatic start off (agent.autostart_after: 0)\n", assets.WhoStopUnit)
 	}
 	return &engine.Agent{AllowTemplate: raw, Binary: exe, DiskScan: a.Agent.DiskScan.Allow, Rescan: a.Agent.Rescan.Allow}, nil
 }

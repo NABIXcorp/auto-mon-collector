@@ -147,6 +147,8 @@ type State struct {
 	// v0.35.0: the last agent settings set handed to root and the last root result reported (settings revisions)
 	SettingsRevision int64 `json:"settings_revision,omitempty"`
 	SettingsReported int64 `json:"settings_reported,omitempty"`
+	// v0.39.0: the maintenance window of the last applied document (nil = none)
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 }
 
 // StateFile below the prefix.

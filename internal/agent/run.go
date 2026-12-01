@@ -164,6 +164,7 @@ func Run(ctx context.Context, cfg Config) error {
 	seen := int64(0)  // highest revision handled (applied or rejected): never fetch the same one again
 	unauth := 0       // 401s in a row
 	sentInv := ""     // hash of the last inventory the control plane took (or refused): sent again only when it changes
+	sentUnits := ""   // v0.39.0: the last unit report the control plane took (unitsKey)
 	boot := cfg.Now() // v0.32.0: the first poll of this process starts a service scan
 	var dk dockerExporter
 	defer dk.stop()
@@ -201,6 +202,21 @@ func Run(ctx context.Context, cfg Config) error {
 			return nil
 		}
 		rescanTick(cfg, local.Agent.Rescan.Allow, boot, &st)
+		// v0.39.0: unit watch (who stopped a unit, automatic start); a change is reported at once
+		maint := activeMaint(st, cfg.Now())
+		units := unitWatchTick(cfg, local.Agent.AutostartAfterDur(), maint)
+		if k := unitsKey(units, maint); k != sentUnits {
+			var refused *RefusedError
+			switch err := cl.Report(ctx, Status{Revision: st.Revision, Result: "applied", Detail: unitsDetail(units), Versions: cfg.Versions,
+				Units: units, Maintenance: maint}); {
+			case ctx.Err() != nil:
+				return nil
+			case err == nil, errors.As(err, &refused):
+				sentUnits = k
+			default:
+				lg.Printf("agent: unit report: %v (retried with the next poll)", err)
+			}
+		}
 		if body, sum := inventoryBody(cfg.Prefix, cfg.Versions, st.Revision, local.Agent.Update.Allow, local.Agent.Site.Allow, local.Allow, local.Agent.AllowEdit, local.Agent.DiskScan.Allow, local.Agent.Rescan.Allow,
 			local.Agent.ServicesEdit.Allow, invServices(cfg.Prefix, local.Agent), local.Agent.Docker.Allow, localSettings(local)); sum != sentInv {
 			var refused *RefusedError
@@ -245,7 +261,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		backoff, unauth = 0, 0
 		doc, refused, verr := Verify(raw, ed25519.PublicKey(cpKey), host, st.Revision, cfg.Now(), local.Allow)
-		status := Status{Revision: doc.Revision, Versions: cfg.Versions, Refused: refused}
+		status := Status{Revision: doc.Revision, Versions: cfg.Versions, Refused: refused, Units: units, Maintenance: maint}
 		deferred := false // v0.35.1: a root job waits for the running one: fetch this document again
 		var rej *Reject
 		switch {
@@ -263,6 +279,8 @@ func Run(ctx context.Context, cfg Config) error {
 			default:
 				next := st
 				next.Revision, next.Probes, next.At = doc.Revision, doc.Probes, cfg.Now().Unix()
+				next.Maintenance = doc.Maintenance // v0.39.0: the document is complete: none = the window ends
+				status.Maintenance = activeMaint(next, cfg.Now())
 				// v0.16.0: an update request is handled once per id (a later revision may repeat it until the
 				// control plane has the result). The id is saved BEFORE the root unit starts.
 				var upd *UpdateStatus
@@ -386,7 +404,12 @@ func Run(ctx context.Context, cfg Config) error {
 			seen = doc.Revision // a rejected revision is not fetched again; an error is retried
 		}
 		lg.Printf("agent: revision %d %s: %s", doc.Revision, status.Result, status.Detail)
-		if err := cl.Report(ctx, status); err != nil && ctx.Err() == nil {
+		if status.Result != "applied" {
+			status.Maintenance = maint // not applied: the window of the document before stays
+		}
+		if err := cl.Report(ctx, status); err == nil {
+			sentUnits = unitsKey(status.Units, status.Maintenance)
+		} else if ctx.Err() == nil {
 			lg.Printf("agent: report: %v", err)
 		}
 		if status.Result == "error" || replay || deferred {
@@ -458,7 +481,7 @@ func inventoryBody(prefix string, versions map[string]string, revision int64, up
 		Allow: invAllow(allow), AllowEdit: &InvAllowEdit{Allow: edit.Allow, Ping: edit.Ping, MaxProbes: edit.MaxProbes}, Addresses: hostAddrs(),
 		DiskScan: diskScan, RescanAllowed: rescan, ServicesEdit: servicesEdit, ServicesCP: servicesCP, DockerAllowed: dockerAllowed,
 		SettingsEdit: settings.Edit, SettingsPinned: settings.Pinned, SettingsCP: settings.CP, SettingsValues: settings.Values,
-		SettingsSealKey: settings.SealKey, SettingsPasswords: settings.Passwords}
+		SettingsSealKey: settings.SealKey, SettingsPasswords: settings.Passwords, AutostartAfter: settings.AutostartAfter}
 	if inv.SettingsPinned == nil {
 		inv.SettingsPinned = []string{}
 	}

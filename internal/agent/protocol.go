@@ -83,6 +83,18 @@
 //     "settings_seal_key" (the host's X25519 public key, standard base64; absent = no key yet), "settings_passwords"
 //     {"<key>": "set" | "not set"} for every password key, "settings_cp.passwords" {key: id} ({} = none). An agent
 //     before v0.37.0 rejects a document whose settings carry "passwords": send them only to v0.37.0+.
+//   - v0.39.0: unit watch (docs/unit-watch.md). The document may carry "maintenance":{"until":<unix>,"reason":"<= 200
+//     chars","by":"<= 64 chars"} (until in the future, at most 7 days ahead, no control characters; otherwise the
+//     WHOLE document is rejected). While now < until the agent starts no unit by itself; the document is complete:
+//     a later one without "maintenance" ends the window. Every status may carry "units":[{"name","active":"active|
+//     inactive|failed|activating|deactivating","since",<"stop":{"at","by","via":"sudo|direct|unknown","tty","from",
+//     "auth":"password|publickey|","command"[,"sessions":[{"id","user","at","from","auth"}]]}>,<"autostart":{"at",
+//     "result":"ok|failed|held","detail"}>}] (units monitoring-collector, monitoring-prober when installed; "stop"
+//     while the unit is inactive after a stop or for 24 h after it; "sessions" only with via unknown = the logins
+//     open at the stop time; "autostart" = the last attempt or why none was made) and "maintenance" (the echo of the
+//     running window). A status that only reports a unit change repeats the applied revision with result "applied".
+//     The inventory carries "autostart_after" (seconds, 0 = off). An agent before v0.39.0 rejects a document with
+//     "maintenance" (unknown field): send it only to v0.39.0+ agents.
 package agent
 
 import (
@@ -198,7 +210,9 @@ type Doc struct {
 	Rescan   *RescanRequest            `json:"rescan,omitempty"`    // v0.32.0: "scan the services now" (an id only)
 	Services *generate.ServicesOverlay `json:"services,omitempty"`  // v0.33.0: the control plane's service switches (nil = none)
 	Settings *generate.SettingsOverlay `json:"settings,omitempty"`  // v0.35.0: the control plane's agent settings (nil = none)
-	Sig      string                    `json:"sig"`
+	// v0.39.0: no automatic unit start before maintenance.until (nil = no window)
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
+	Sig         string       `json:"sig"`
 }
 
 // UpdateRequest (v0.16.0): "update monitoring-agent to this signed release". The only argument is the version: the download
@@ -247,6 +261,11 @@ func Verify(raw []byte, cpKey ed25519.PublicKey, host string, applied int64, now
 	}
 	if err := d.Probes.Validate(); err != nil {
 		return d, nil, reject("%v", err)
+	}
+	if d.Maintenance != nil {
+		if err := d.Maintenance.check(now); err != nil {
+			return d, nil, reject("%v", err)
+		}
 	}
 	ok, refused, err := d.Probes.SplitAllow(allow)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -191,6 +192,18 @@ func (s *Server) DiskScans() [][]byte {
 // PublishDiskScan (v0.29.0) signs a newer document for host that also asks for a disk scan.
 func (s *Server) PublishDiskScan(host string, p generate.Probes, id string) int64 {
 	return s.publish(host, 0, p, 0, false, false, map[string]any{"disk_scan": map[string]any{"id": id}})
+}
+
+// UnitReport (v0.39.0): a status the agent sent only because a watched unit changed (not an answer to a document
+// or a root result).
+func UnitReport(st agent.Status) bool {
+	return strings.HasPrefix(st.Detail, "units: ") && st.Update == nil && st.Site == nil && st.Allow == nil && st.DiskScan == nil &&
+		st.Rescan == nil && st.Services == nil && st.Settings == nil && len(st.Refused) == 0
+}
+
+// PublishMaintenance (v0.39.0) signs a newer document for host that also carries a maintenance window.
+func (s *Server) PublishMaintenance(host string, p generate.Probes, until int64, reason, by string) int64 {
+	return s.publish(host, 0, p, 0, false, false, map[string]any{"maintenance": map[string]any{"until": until, "reason": reason, "by": by}})
 }
 
 // PublishRescan (v0.32.0) signs a newer document for host that also asks for a service re-scan.

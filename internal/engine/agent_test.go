@@ -116,8 +116,24 @@ func TestAgentApplyThenRemove(t *testing.T) {
 	if rule := h.read(PolkitRule); !strings.Contains(rule, `"monitoring-update.service"`) || !strings.Contains(rule, `"start"`) {
 		t.Errorf("polkit rule:\n%s", rule)
 	}
+	// v0.39.0: the who-stopped unit comes with the agent: written and linked, never enabled or started by apply
+	if u := h.read("/opt/monitoring/systemd/monitoring-whostop.service"); !strings.Contains(u, "who-stopped --prefix /opt/monitoring") {
+		t.Errorf("who-stopped unit:\n%s", u)
+	}
+	if l, err := os.Readlink(filepath.Join(h.root, "etc/systemd/system/monitoring-whostop.service")); err != nil ||
+		l != "/opt/monitoring/systemd/monitoring-whostop.service" {
+		t.Errorf("who-stopped unit link: %q %v", l, err)
+	}
+	for _, c := range r.cmds {
+		if strings.Contains(c, "monitoring-whostop") {
+			t.Errorf("apply ran a command on the who-stopped unit: %s", c)
+		}
+	}
+	if rule := h.read(PolkitRule); !strings.Contains(rule, `"monitoring-whostop.service"`) || !strings.Contains(rule, `"monitoring-collector.service"`) {
+		t.Errorf("polkit rule:\n%s", rule)
+	}
 	st := h.read("/opt/monitoring/" + StateFile)
-	for _, want := range []string{"monitoring-agent.service", "monitoring-update.service", PolkitRule} {
+	for _, want := range []string{"monitoring-agent.service", "monitoring-update.service", "monitoring-whostop.service", PolkitRule} {
 		if !strings.Contains(st, want) {
 			t.Errorf("state lacks %s:\n%s", want, st)
 		}
@@ -139,6 +155,7 @@ func TestAgentApplyThenRemove(t *testing.T) {
 	}
 	for _, want := range []string{"REMOVE systemd/monitoring-agent.service", "REMOVE systemd/monitoring-update.service",
 		"no agent: monitoring-update.service unlinked", "REMOVE config/agent-allow.yaml",
+		"REMOVE systemd/monitoring-whostop.service", "no agent: monitoring-whostop.service unlinked",
 		"no agent: monitoring-agent.service stopped, disabled and unlinked", "no agent: " + PolkitRule + " removed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -149,6 +166,9 @@ func TestAgentApplyThenRemove(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(h.root, "etc/systemd/system/monitoring-update.service")); err == nil {
 		t.Error("update unit link left")
+	}
+	if _, err := os.Lstat(filepath.Join(h.root, "etc/systemd/system/monitoring-whostop.service")); err == nil {
+		t.Error("who-stopped unit link left")
 	}
 	if strings.Contains(h.read("/opt/monitoring/"+StateFile), "monitoring-update") {
 		t.Error("update unit still in the state")
@@ -228,7 +248,7 @@ func TestAgentRescanOnThenOff(t *testing.T) {
 			t.Errorf("apply ran a command on the scan unit: %s", c)
 		}
 	}
-	if !strings.Contains(out, "linked (started on demand, not enabled): monitoring-update.service monitoring-diskscan.service monitoring-scan.service") {
+	if !strings.Contains(out, "linked (started on demand, not enabled): monitoring-update.service monitoring-whostop.service monitoring-diskscan.service monitoring-scan.service") {
 		t.Errorf("output lacks the link-only units:\n%s", out)
 	}
 	if rule := h.read(PolkitRule); !strings.Contains(rule, `"monitoring-scan.service"`) {

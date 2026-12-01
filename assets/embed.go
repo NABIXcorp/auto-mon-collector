@@ -76,6 +76,11 @@ const DiskScanUnit = "monitoring-diskscan"
 // with the agent when agent.rescan.allow; linked but never enabled, like UpdateUnit.
 const ScanUnit = "monitoring-scan"
 
+// WhoStopUnit (v0.39.0) is the root oneshot `monitoring-agent who-stopped` (no capability but CAP_DAC_OVERRIDE, no
+// network, writes only <prefix>/agent): who stopped monitoring-collector / monitoring-prober, from the journal.
+// Started by the agent (polkit: start only) once per new stop. Managed with the agent; linked but never enabled.
+const WhoStopUnit = "monitoring-whostop"
+
 // AgentPolkit is the polkit rule that lets the agent restart Cloudprober and start the self-update unit (only those
 // units, only those verbs).
 func AgentPolkit() []byte { return mustRead("polkit/50-monitoring-agent.rules") }
