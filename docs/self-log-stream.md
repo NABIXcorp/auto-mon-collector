@@ -50,6 +50,12 @@ Info lines never leave. A collector line that only contains the word "failed" wi
   (queue full): the backend being down is alerted elsewhere (the host stops sending data), and these lines repeat
   every few seconds.
 - Every line that contains `openobserve_self`: lines about the self exporter itself.
+- Known harmless noise (v0.38.1, seen on the first two hosts): the oracledb receiver's "failed to probe RDS / OCI
+  hosting" warning (every start); an older systemd's "Unknown lvalue ... in section" about a hardening key of our units
+  (journald logs it under `init.scope`, every few minutes); the prober's "Error getting disk usage for" container
+  overlay mounts (`/var/lib/docker`, `/var/lib/containers`, `/run`); the plan diff lines and the "DONE: 0 failure(s)"
+  summary that `update` prints (the agent-family failure-word match caught them). systemd's own lines about a failed
+  unit ("Main process exited ... FAILURE", "Failed with result") are kept.
 - Kept: `Exporting failed. Dropping data.` (the retries ran out, data is lost): `kind = export_drop`.
 
 ### Feedback loop

@@ -154,6 +154,13 @@ receivers:
         value: fatal
       - type: filter             # info / debug lines never leave
         expr: 'attributes.lvl == "info"'
+      # known harmless noise (v0.38.1, seen on the first hosts): the oracledb RDS / OCI hosting probe; an older systemd
+      # that does not know a hardening key of our units; the prober's disk usage of container overlay mounts; the
+      # plan diff and the summary line that `update` prints (the agent-family failure-word match caught them)
+      - type: filter
+        expr: 'body matches "failed to probe (RDS|OCI) hosting|Unknown (lvalue|key name) .* in section|Error getting disk usage for /(var/lib/(docker|containers)|run)/"'
+      - type: filter
+        expr: 'attributes.unit != "monitoring-collector" and attributes.unit != "monitoring-prober" and body matches "^\\s+[-+@]|^DONE: 0 failure\\(s\\)"'
       - type: filter             # exporter retry + queue-full lines: the backend being down is alerted elsewhere
         expr: 'body matches "Exporting failed\\. (Will retry the request|Rejecting data)"'
       - type: filter             # any line about the monitoring_self exporter itself: no feedback loop
