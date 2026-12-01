@@ -3,7 +3,7 @@
 // Package journal tests collector/config/journal.yaml (phase D2) with the real journald receiver and transform
 // processor: a fake journalctl prints journal JSON fixtures, the output must equal the golden files. This is the CI
 // proof that the collector, which may read the whole journal, only lets the fixed fields leave it and masks the
-// names of unknown SSH users. Update the golden files after a deliberate change: go test -run . -update
+// names of unknown SSH users, and (self) that the programs' own warn / error lines are filtered, classified and masked. Update the golden files after a deliberate change: go test -run . -update
 package journal
 
 import (
@@ -34,17 +34,20 @@ import (
 var update = flag.Bool("update", false, "rewrite the golden files")
 
 // typed into the SSH user field in the fixtures; must never leave the collector
-var secrets = []string{"Secr3tPass", "my pass word", "quote", "Byt3sPass"}
+var secrets = []string{"Secr3tPass", "my pass word", "quote", "Byt3sPass",
+	// typed into the self fixtures (URL password, password= / pwd= / JSON, Authorization, Bearer)
+	"S3cretUrlPw", "pwdValue123", "tokVal456", "Zm9vOmJhcjEyMw", "bearerVal789"}
 
 // Allowed attributes per source: everything else from the journal must be gone.
 var allowed = map[string][]string{
 	"kmsg": {"PRIORITY", "kind", "log_type"},
 	"sshd": {"event", "log_type", "method", "src_ip", "user"},
+	"self": {"kind", "log_type", "unit"},
 }
 
 // fake journalctl: records its arguments, prints the fixture of its source, then waits like --follow
 const fakeJournalctl = `#!/bin/sh
-case " $* " in *" --dmesg "*) src=kmsg ;; *) src=sshd ;; esac
+case " $* " in *" --dmesg "*) src=kmsg ;; *" --unit "*) src=self ;; *) src=sshd ;; esac
 printf '%s\n' "$*" > "$JOURNAL_TEST_OUT/args-$src"
 cat "$JOURNAL_TEST_FIXTURES/$src.jsonl"
 exec sleep 600
@@ -78,17 +81,17 @@ func TestJournal(t *testing.T) {
 	t.Setenv("JOURNAL_TEST_OUT", out)
 	conf := loadConfig(t)
 
-	for src, want := range map[string]int{"kmsg": 4, "sshd": 14} {
+	for src, want := range map[string]int{"kmsg": 4, "sshd": 14, "self": 24} {
 		t.Run(src, func(t *testing.T) {
 			sink := new(consumertest.LogsSink)
 			var next consumer.Logs = sink
 			ctx := context.Background()
 			host := componenttest.NewNopHost()
 
-			if src == "sshd" { // transform/sshd is the first (here: only) processor of the sshd pipeline
+			if src != "kmsg" { // transform/<src> is the first (here: only) processor of the sshd / self pipeline
 				pf := transformprocessor.NewFactory()
 				pcfg := pf.CreateDefaultConfig()
-				sub, err := conf.Sub("processors::transform/sshd")
+				sub, err := conf.Sub("processors::transform/" + src)
 				require.NoError(t, err)
 				require.NoError(t, sub.Unmarshal(pcfg))
 				p, err := pf.CreateLogs(ctx, processortest.NewNopSettings(pf.Type()), pcfg, sink)
@@ -128,6 +131,7 @@ func TestJournal(t *testing.T) {
 				for _, s := range secrets {
 					require.NotContains(t, string(b), s, "unmasked user name left the collector")
 				}
+				require.LessOrEqual(t, len(rec.Body), 4000, "a self line is cut to 4000 characters")
 				got = append(got, string(b))
 			}
 			golden := filepath.Join("testdata", src+".golden")

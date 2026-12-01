@@ -8,6 +8,15 @@
 #     the FIRST processor of the sshd pipeline: receiver -> processors run in memory, only the exporter queue
 #     (file_storage) writes to disk, so an unmasked line never reaches disk or network.
 # Output = the old file_log/kmsg + file_log/sshd records (streams kernel / ssh unchanged).
+# journald/self (v0.38.0): the monitoring programs' OWN warn / error lines -> stream monitoring_self, so a collector that
+#   cannot read a log file (permission denied after an app restart, a new owner after rotation) is seen and alerted on:
+#   - fixed unit filter (monitoring-collector / -prober / -agent / -update / -scan / -diskscan); journald priority info,
+#     because the collector writes ALL its lines (zap console, stderr) with priority 6: the level is read from the text;
+#   - kept: collector `<time> warn|error|fatal <caller> <message>`, prober `level=WARN|ERROR` (or glog W/E/F), Go panics,
+#     journald priority <= 4, and agent-family lines that talk about a failure (they carry no level token);
+#   - dropped: exporter retry / queue-full lines (backend down is alerted elsewhere, they would flood the queue) and every
+#     line about the monitoring_self exporter itself (no feedback loop: see docs/self-log-stream.md);
+#   - transform/self masks secrets and must be the FIRST processor of the self pipeline (same reasoning as transform/sshd).
 # Tested by collector/test/journal (golden files). A literal $ is written $$ (collector config escaping).
 receivers:
   journald/kmsg:
@@ -72,6 +81,112 @@ receivers:
       - type: retain
         fields: [attributes.log_type]
 
+  journald/self:
+    units: [monitoring-collector, monitoring-prober, monitoring-agent, monitoring-update, monitoring-scan, monitoring-diskscan]
+    priority: info               # the programs log at priority 6: the level is read from the text below
+    start_at: end
+    storage: file_storage
+    convert_message_bytes: true
+    attributes:
+      log_type: self
+    operators:
+      - type: move
+        from: body.PRIORITY
+        to: attributes.PRIORITY
+        on_error: drop_quiet
+      - type: move
+        from: body._SYSTEMD_UNIT
+        to: attributes.unit
+        on_error: drop_quiet
+      - type: move               # body = MESSAGE only: every other journald field is gone
+        from: body.MESSAGE
+        to: body
+        on_error: drop_quiet
+      - type: filter             # anything that is not a plain message
+        expr: 'type(body) != "string"'
+      - type: add                # short unit name: monitoring-collector.service -> monitoring-collector
+        if: 'attributes.unit != nil'
+        field: attributes.unit
+        value: 'EXPR(trimSuffix(string(attributes.unit), ".service"))'
+      # level (attributes.lvl is a helper, removed by retain below). Text first, journald priority only fills what is left.
+      - type: add
+        field: attributes.lvl
+        value: info
+      - type: add                # collector (zap console): "<time>\twarn\t<caller>\t<message>"
+        if: 'body matches "^\\S+\\s+warn\\s"'
+        field: attributes.lvl
+        value: warn
+      - type: add
+        if: 'body matches "^\\S+\\s+error\\s"'
+        field: attributes.lvl
+        value: error
+      - type: add
+        if: 'body matches "^\\S+\\s+(dpanic|panic|fatal)\\s|^(panic: |fatal error: )"'
+        field: attributes.lvl
+        value: fatal
+      - type: add                # prober (logfmt text, or glog style W0102 / E0102 / F0102)
+        if: 'attributes.lvl == "info" and body matches "(?i)\\blevel=warn|^W[0-9]{4} "'
+        field: attributes.lvl
+        value: warn
+      - type: add
+        if: 'attributes.lvl == "info" and body matches "(?i)\\blevel=error|^E[0-9]{4} "'
+        field: attributes.lvl
+        value: error
+      - type: add
+        if: 'attributes.lvl == "info" and body matches "(?i)\\blevel=fatal|^F[0-9]{4} "'
+        field: attributes.lvl
+        value: fatal
+      - type: add                # agent family: plain "agent: ..." lines without a level; only failure talk is kept
+        if: 'attributes.lvl == "info" and attributes.unit != nil and attributes.unit != "monitoring-collector" and attributes.unit != "monitoring-prober" and body matches "(?i)\\b(error|failed|failure|refused|denied|cannot|unable|timeout|timed out|invalid|no such)\\b"'
+        field: attributes.lvl
+        value: warn
+      - type: add                # programs that set a priority
+        if: 'attributes.lvl == "info" and attributes.PRIORITY == "4"'
+        field: attributes.lvl
+        value: warn
+      - type: add
+        if: 'attributes.lvl == "info" and attributes.PRIORITY == "3"'
+        field: attributes.lvl
+        value: error
+      - type: add
+        if: 'attributes.lvl == "info" and (attributes.PRIORITY == "0" or attributes.PRIORITY == "1" or attributes.PRIORITY == "2")'
+        field: attributes.lvl
+        value: fatal
+      - type: filter             # info / debug lines never leave
+        expr: 'attributes.lvl == "info"'
+      - type: filter             # exporter retry + queue-full lines: the backend being down is alerted elsewhere
+        expr: 'body matches "Exporting failed\\. (Will retry the request|Rejecting data)"'
+      - type: filter             # any line about the monitoring_self exporter itself: no feedback loop
+        expr: 'body matches "openobserve_self"'
+      - type: severity_parser
+        parse_from: attributes.lvl
+        on_error: send_quiet
+        mapping:
+          fatal: fatal
+          error: error
+          warn: warn
+      - type: add
+        field: attributes.kind
+        value: other
+      - type: add                # file read problems (fileconsumer = the stanza file reader under the file_log receivers)
+        if: 'body matches "(?i)Failed to (open file|create reader|stat|seek|decode)|permission denied|no such file or directory|fileconsumer/|\"otelcol\\.component\\.id\":\\s*\"file_?log"'
+        field: attributes.kind
+        value: read_error
+      - type: add                # prometheus / httpcheck scrapes
+        if: 'body matches "(?i)Scrape failed|scrape_pool|\"otelcol\\.component\\.id\":\\s*\"(prometheus|httpcheck)"'
+        field: attributes.kind
+        value: scrape_error
+      - type: add                # sql / oracle receivers
+        if: 'body matches "ORA-[0-9]{5}|\"otelcol\\.component\\.id\":\\s*\"(oracledb|sqlquery|sql_query)"'
+        field: attributes.kind
+        value: db_error
+      - type: add                # data is gone
+        if: 'body matches "Exporting failed\\. Dropping data|Failed to convert (logs|metrics|traces)\\. Dropping data"'
+        field: attributes.kind
+        value: export_drop
+      - type: retain
+        fields: [attributes.kind, attributes.log_type, attributes.unit]
+
 processors:
   # FIRST processor of the sshd pipeline. Masking (any text between "invalid user" and the address, spaces included),
   # then the same attributes as the old file_log/sshd: event = accepted / failed / invalid_user / session_opened /
@@ -97,3 +212,20 @@ processors:
           - 'set(attributes["event"], "session_closed") where attributes["session"] == "closed"'
           - 'delete_key(attributes, "session")'
           - 'delete_key(attributes, "user") where attributes["user"] == ""'
+
+  # FIRST processor of the self pipeline: masks secrets in the line (an error message can carry a connection string or a
+  # header). The rules are independent of each other. A line is cut to 4000 characters.
+  transform/self:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # scheme://user:password@host -> scheme://user:***@host
+          - 'replace_pattern(body, "(://[^/\\s:@\"]+:)[^\\s/?#\"]*@", "$$1***@")'
+          # password=... / pwd=... (also secret, token, api key; JSON and escaped-quote forms) up to a space, ; & or quote
+          - 'replace_pattern(body, "(?i)\\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)(\\\\?\"?\\s*[=:]\\s*\\\\?\"?)[^\\s;&\"\\\\]+", "$$1$$2***")'
+          # Authorization: Basic xxx / Bearer xxx / any other value
+          - 'replace_pattern(body, "(?i)(authorization\\W{1,6})(?:(?:basic|bearer|digest|token)\\s+)?[^\\s,;\"\\\\]+", "$$1***")'
+          # a bare "Basic xxx" / "Bearer xxx" without the header name
+          - 'replace_pattern(body, "\\b(Basic|Bearer) [A-Za-z0-9._~+/=-]{8,}", "$$1 ***")'
+          - 'set(body, Substring(body, 0, 4000)) where Len(body) > 4000'
