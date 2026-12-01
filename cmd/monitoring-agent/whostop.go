@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/NABIXcorp/auto-mon-collector/internal/unitwatch"
@@ -37,17 +39,25 @@ func whoStopCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	journal := func(since, until int64, idents ...string) ([]unitwatch.Entry, error) {
 		c := exec.CommandContext(ctx, "journalctl", unitwatch.JournalArgs(since, until, idents...)...)
-		c.Stderr = io.Discard
+		var errb bytes.Buffer
+		c.Stderr = &limited{w: &errb, n: 2048}
 		out, err := c.StdoutPipe()
 		if err != nil {
 			return nil, err
 		}
 		if err := c.Start(); err != nil {
+			fmt.Fprintf(stderr, "who-stopped: journalctl: %v\n", err)
 			return nil, err
 		}
 		es := unitwatch.ParseJSON(out, unitwatch.MaxEntries, unitwatch.MaxBytes)
 		_, _ = io.Copy(io.Discard, out) // the rest beyond the caps
-		return es, c.Wait()
+		err = c.Wait()
+		// counts only (never the records): enough to tell "nothing logged" from "journal not readable"
+		fmt.Fprintf(stdout, "who-stopped: journal %v %d..%d: %d records\n", idents, since, until, len(es))
+		if err != nil || errb.Len() > 0 {
+			fmt.Fprintf(stderr, "who-stopped: journalctl: %v %s\n", err, strings.TrimSpace(errb.String()))
+		}
+		return es, err
 	}
 	r := unitwatch.Lookup(show, journal, time.Now().Unix())
 	if err := unitwatch.Write(*prefix, r); err != nil {
@@ -62,4 +72,19 @@ func whoStopCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "who-stopped: no watched unit is stopped")
 	}
 	return exitOK
+}
+
+// limited keeps the first n bytes written (journalctl's error lines), drops the rest.
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if l.n > 0 {
+		k := min(len(p), l.n)
+		_, _ = l.w.Write(p[:k])
+		l.n -= k
+	}
+	return len(p), nil
 }
