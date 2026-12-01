@@ -102,6 +102,9 @@ signed release as the agent. Before v0.19.0: the official `otelcol-contrib` plus
 > write themselves is pinned. The inventory reports `settings_cp.values` and `settings_values` (the effective values);
 > the bootstrap request carries the installer `version`. See
 > [docs/design.md](docs/design.md#agent-settings-with-values-v0360).
+> v0.38.1: `monitoring_self` drops known harmless noise seen on the first hosts (oracledb RDS / OCI hosting probe, an
+> older systemd's "Unknown lvalue", the prober's disk usage of container overlay mounts, the `update` plan diff and its
+> "DONE: 0 failure(s)" line). See [docs/self-log-stream.md](docs/self-log-stream.md#dropped-on-purpose).
 > v0.38.0: the monitoring programs' own warn / error lines go to a new log stream `monitoring_self` (journal receiver
 > `journald/self`, `config/journal.yaml`): the units `monitoring-collector` / `-prober` / `-agent` / `-update` / `-scan` /
 > `-diskscan` only; levels read from the text (they all log at journald priority 6); attributes `log_type: self`, `unit`,
