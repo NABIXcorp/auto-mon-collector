@@ -618,6 +618,8 @@ agent:
     max_probes: 30                                 # default 30 (max 100)
     min_interval_s: 15                             # default 15
     ping: false                                    # true = ping allowed (the Cloudprober unit gets CAP_NET_RAW)
+  autostart_after: 10m                             # v0.39.0: start a stopped collector / prober again after this
+                                                   # (Go duration 1m..24h; default 10m; 0 = never). docs/unit-watch.md
 ```
 
 Project template: `plan` / `apply --agent-allow FILE` (same keys as `allow`, unknown keys are errors) installs it as
@@ -817,6 +819,14 @@ trees, /home and /root are unreadable to it.
   (`trigger_at`), so a running scan is "busy" for up to 11 min.
 - **Upload**: a result newer than the last one sent goes to `POST <url>v1/diskscan` (signed like the others); a 4xx
   (an older control plane) is not retried. Paths may be personal: the control plane shows them to trusted roles only.
+
+### Unit watch (v0.39.0)
+
+Always on with the agent (no consent key; `agent.autostart_after: 0` turns the automatic start off): the agent
+watches `monitoring-collector` / `monitoring-prober`, a root oneshot `monitoring-whostop` (linked with the agent,
+never enabled; polkit: start only) finds out from the journal who stopped one, and the agent starts a unit again
+after `autostart_after` unless the signed document carries a `maintenance` window. Protocol, rules and threat model:
+[unit-watch.md](unit-watch.md).
 
 ### Service re-scan (v0.32.0)
 

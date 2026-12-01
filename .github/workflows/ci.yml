@@ -522,6 +522,17 @@ jobs:
           publish "{\"host\":\"$host\",\"revision\":1,$P}"
           waitn 4; last | grep -q 'rejected.*not newer' || die "old revision not rejected: $(last)"
           sudo grep -q '"revision": 3' /opt/monitoring/agent/state.json || die "a rejected list changed the agent state"
+          # v0.39.0: unit watch. A sudo stop of the prober reaches the control plane with who / via sudo / the command
+          # (monitoring-whostop, root, reads the journal); the agent itself is not in the systemd-journal group
+          id -nG monitoring-agent | grep -qw systemd-journal && die "the agent user is in the systemd-journal group"
+          sudo systemctl stop monitoring-prober
+          unitq() { curl -fsS http://127.0.0.1:18091/_test/units | python3 -c 'import json,sys; r=[u for s in json.load(sys.stdin) for u in s.get("units") or [] if u["name"]=="monitoring-prober" and u.get("stop")]; u=r[-1] if r else {}; s=u.get("stop") or {}; print(u.get("active","none"), s.get("via","none"), s.get("by") or "-", "monitoring-prober" in s.get("command",""))'; }
+          for i in $(seq 1 120); do unitq | grep -q '^inactive sudo ' && break; sleep 1; done
+          unitq | grep -q '^inactive sudo .* True$' || { sudo journalctl -u monitoring-agent -u monitoring-whostop -n 40 --no-pager; die "prober stop not reported: $(unitq)"; }
+          [ "$(systemctl show -p Result --value monitoring-whostop)" = success ] || die "who-stopped unit did not succeed"
+          systemctl is-enabled -q monitoring-whostop 2>/dev/null && die "who-stopped unit enabled (must be start-on-demand only)"
+          sudo test -f /opt/monitoring/agent/unitstop.json || die "unitstop.json missing"
+          sudo systemctl start monitoring-prober
           # v0.23.0: overlays from the control plane (agent.site.allow): a set in the catalog -> root (polkit start of
           # monitoring-update) -> plan + smoke run + apply; a set outside the catalog refused; an empty set removes
           # the control plane's overlays; the host owner's own site.d files stay.

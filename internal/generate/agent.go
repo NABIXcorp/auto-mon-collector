@@ -49,6 +49,10 @@ type Agent struct {
 	// (config/settings.cp.yaml). Read ONLY from answers.yaml (root), like Update. A switch written here stays the
 	// answers' (pinned). See settings.go.
 	Settings AgentSettings `yaml:"settings,omitempty"`
+	// AutostartAfter (v0.39.0): a Go duration; the agent starts monitoring-collector / monitoring-prober again when
+	// one has been stopped (or failed) this long, unless the console set a maintenance window. "" = 10m, "0" = never.
+	// Read ONLY from answers.yaml (root), like Update. See docs/unit-watch.md.
+	AutostartAfter string `yaml:"autostart_after,omitempty"`
 
 	// pinned (v0.35.0): the setting keys answers.yaml writes itself (LoadAnswers; nil = answers built in code)
 	pinned map[string]bool
@@ -302,7 +306,39 @@ func (a *Agent) validate() error {
 	if err := a.Settings.validate(); err != nil {
 		return err
 	}
+	if _, err := ParseAutostartAfter(a.AutostartAfter); err != nil {
+		return err
+	}
 	return a.Allow.validate()
+}
+
+// DefaultAutostartAfter: agent.autostart_after when the answers do not set it.
+const DefaultAutostartAfter = 10 * time.Minute
+
+// ParseAutostartAfter reads agent.autostart_after: "" = DefaultAutostartAfter, "0" = off, else a Go duration from
+// 1m to 24h.
+func ParseAutostartAfter(s string) (time.Duration, error) {
+	switch s {
+	case "":
+		return DefaultAutostartAfter, nil
+	case "0", "0s", "0m":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < time.Minute || d > 24*time.Hour {
+		return 0, fmt.Errorf("agent.autostart_after %q: a duration from 1m to 24h (e.g. 10m), or 0 = off", s)
+	}
+	return d, nil
+}
+
+// AutostartAfterDur: the validated agent.autostart_after (an invalid value never passes LoadAnswers; here it
+// counts as the default).
+func (a Agent) AutostartAfterDur() time.Duration {
+	d, err := ParseAutostartAfter(a.AutostartAfter)
+	if err != nil {
+		return DefaultAutostartAfter
+	}
+	return d
 }
 
 func isLoopback(h string) bool {

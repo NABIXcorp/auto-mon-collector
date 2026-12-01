@@ -129,7 +129,7 @@ func (e *eng) agentBinary() {
 		e.prevPolkit = have // the rule before this run: a rollback writes it back
 	}
 	e.r.changes++
-	if e.do("write "+PolkitRule+" (the agent may restart monitoring-prober and start monitoring-update, nothing else)",
+	if e.do("write "+PolkitRule+" (the agent may restart monitoring-prober and start its own units, nothing else)",
 		func() error { return e.writeFile(PolkitRule, rule, 0o644) }) && e.o.Apply {
 		e.st.add(&e.st.Polkit, PolkitRule)
 	}
@@ -159,7 +159,13 @@ func (e *eng) agentFiles(ud assets.UnitData) ([]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []file{{"systemd/" + assets.AgentUnit + ".service", b, 0o644}, {"systemd/" + assets.UpdateUnit + ".service", u, 0o644}}
+	// v0.39.0: the who-stopped oneshot (unit watch) always comes with the agent
+	w, err := assets.Unit(assets.WhoStopUnit, ud)
+	if err != nil {
+		return nil, err
+	}
+	out := []file{{"systemd/" + assets.AgentUnit + ".service", b, 0o644}, {"systemd/" + assets.UpdateUnit + ".service", u, 0o644},
+		{"systemd/" + assets.WhoStopUnit + ".service", w, 0o644}}
 	if e.d.Agent.DiskScan {
 		ds, err := assets.Unit(assets.DiskScanUnit, ud)
 		if err != nil {
@@ -188,7 +194,7 @@ func (e *eng) staleAgentFiles() []string {
 	}
 	var out []string
 	for _, rel := range []string{"systemd/" + assets.AgentUnit + ".service", "systemd/" + assets.UpdateUnit + ".service",
-		"systemd/" + assets.DiskScanUnit + ".service", "systemd/" + assets.ScanUnit + ".service", allowFile} {
+		"systemd/" + assets.DiskScanUnit + ".service", "systemd/" + assets.ScanUnit + ".service", "systemd/" + assets.WhoStopUnit + ".service", allowFile} {
 		if _, err := os.Stat(e.fs(e.pre(rel))); err == nil && !want[rel] {
 			out = append(out, rel)
 		}
@@ -214,6 +220,7 @@ func (e *eng) dropAgent() {
 	e.unlinkUnit(assets.ScanUnit+".service", "no agent")
 	e.dropUnit(assets.AgentUnit+".service", "no agent")
 	e.unlinkUnit(assets.UpdateUnit+".service", "no agent")
+	e.unlinkUnit(assets.WhoStopUnit+".service", "no agent")
 	for _, p := range append([]string{}, e.st.Polkit...) {
 		if err := os.Remove(e.fs(p)); err != nil && !os.IsNotExist(err) {
 			e.r.fail("remove %s: %v", p, err)
@@ -245,7 +252,7 @@ func (e *eng) linkOnly() []string {
 	if e.d.Agent == nil {
 		return nil
 	}
-	out := []string{assets.UpdateUnit + ".service"}
+	out := []string{assets.UpdateUnit + ".service", assets.WhoStopUnit + ".service"}
 	if e.d.Agent.DiskScan {
 		out = append(out, assets.DiskScanUnit+".service")
 	}

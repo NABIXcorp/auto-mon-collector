@@ -2,7 +2,8 @@
 // writes its public key to -key-out and takes test commands on /_test/*:
 //
 //	POST /_test/publish  {"host","revision","probes",...,"tamper","other_key","expires_at","site"|"disk_scan"|"rescan"|"services"|"settings"}  -> {"revision"}
-//	GET  /_test/status   reported statuses (JSON list)
+//	GET  /_test/status   reported statuses (JSON list) without the unit-only reports (v0.39.0)
+//	GET  /_test/units    the unit-only reports (v0.39.0, unit watch)
 //	GET  /_test/diskscans  disk scan results received (JSON list)
 //	GET  /_test/inventories  inventories received (JSON list)
 //	GET  /_test/enrolled?host=H   200 when enrolled
@@ -78,7 +79,24 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]int64{"revision": rev})
 	})
 	mux.HandleFunc("GET /_test/status", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(s.Statuses())
+		// v0.39.0: without the unit-only reports (they come whenever a unit changes; the e2e counts document answers)
+		out := []agent.Status{}
+		for _, st := range s.Statuses() {
+			if !agenttest.UnitReport(st) {
+				out = append(out, st)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	// v0.39.0: the unit-only reports (unit watch)
+	mux.HandleFunc("GET /_test/units", func(w http.ResponseWriter, r *http.Request) {
+		out := []agent.Status{}
+		for _, st := range s.Statuses() {
+			if agenttest.UnitReport(st) {
+				out = append(out, st)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	// v0.29.0: the disk scan results received (a JSON list of the raw bodies)
 	mux.HandleFunc("GET /_test/diskscans", func(w http.ResponseWriter, r *http.Request) {

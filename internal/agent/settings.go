@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/NABIXcorp/auto-mon-collector/internal/generate"
 )
@@ -118,11 +119,13 @@ type invSettings struct {
 	// v0.37.0 (only with consent)
 	SealKey   string
 	Passwords map[string]string
+	// v0.39.0: answers agent.autostart_after in seconds (always reported, not a consent key)
+	AutostartAfter int64
 }
 
 // localSettings: the inventory's settings part from the host owner's side (Local.Agent keeps the pinned keys).
 func localSettings(l Local) invSettings {
-	s := invSettings{Pinned: l.Agent.Pinned()}
+	s := invSettings{Pinned: l.Agent.Pinned(), AutostartAfter: int64(l.Agent.AutostartAfterDur() / time.Second)}
 	if len(l.Agent.Settings.Allow) == 0 {
 		return s
 	}

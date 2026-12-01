@@ -124,13 +124,49 @@ func TestAgentUnitAndPolkitRule(t *testing.T) {
 		// v0.16.0: start (only) of the self-update unit
 		"action.lookup(\"unit\") == \"monitoring-update.service\" &&\n        action.lookup(\"verb\") == \"start\")",
 		// v0.29.0: start (only) of the read-only disk scan unit
-		"action.lookup(\"unit\") == \"monitoring-diskscan.service\" &&\n        action.lookup(\"verb\") == \"start\")"} {
+		"action.lookup(\"unit\") == \"monitoring-diskscan.service\" &&\n        action.lookup(\"verb\") == \"start\")",
+		// v0.39.0: start (only) of the two watched units and the who-stopped unit
+		"action.lookup(\"unit\") == \"monitoring-collector.service\" &&\n        action.lookup(\"verb\") == \"start\")",
+		"action.lookup(\"unit\") == \"monitoring-prober.service\" &&\n        action.lookup(\"verb\") == \"start\")",
+		"action.lookup(\"unit\") == \"monitoring-whostop.service\" &&\n        action.lookup(\"verb\") == \"start\")"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("polkit rule lacks %q:\n%s", want, r)
 		}
 	}
-	if strings.Count(r, "polkit.Result.YES") != 4 || strings.Count(r, `subject.user == "monitoring-agent"`) != 4 {
+	for _, bad := range []string{`"stop"`, `"kill"`, `"mask"`, `"disable"`} {
+		if strings.Contains(r, bad) {
+			t.Errorf("polkit rule allows %s:\n%s", bad, r)
+		}
+	}
+	if strings.Count(r, "polkit.Result.YES") != 7 || strings.Count(r, `subject.user == "monitoring-agent"`) != 7 {
 		t.Errorf("polkit rule: every YES must be bound to monitoring-agent, one unit and one verb:\n%s", r)
+	}
+}
+
+// Who-stopped unit (v0.39.0): root oneshot, ONLY CAP_DAC_OVERRIDE (write into the agent's 700 directory), no
+// network, writes only the agent dir, secrets hidden; never enabled (no [Install]).
+func TestWhoStopUnit(t *testing.T) {
+	b, err := Unit(WhoStopUnit, UnitData{Prefix: "/opt/monitoring", User: "monitoring"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{"Type=oneshot\n", "User=root\n", "CapabilityBoundingSet=CAP_DAC_OVERRIDE\n", "NoNewPrivileges=yes\n",
+		"ProtectSystem=strict\n", "ReadWritePaths=/opt/monitoring/agent\n", "InaccessiblePaths=-/opt/monitoring/secrets\n",
+		"PrivateNetwork=yes\n", "IPAddressDeny=any\n", "RestrictAddressFamilies=AF_UNIX\n", "TimeoutStartSec=2min\n",
+		"ExecStart=/opt/monitoring/bin/monitoring-agent who-stopped --prefix /opt/monitoring\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("who-stopped unit lacks %q:\n%s", want, s)
+		}
+	}
+	caps := 0
+	for _, ln := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(ln, "#") {
+			caps += strings.Count(ln, "CAP_")
+		}
+	}
+	if strings.Contains(s, "[Install]") || strings.Contains(s, "AmbientCapabilities") || caps != 1 {
+		t.Errorf("who-stopped unit: no [Install], no ambient capabilities:\n%s", s)
 	}
 }
 
